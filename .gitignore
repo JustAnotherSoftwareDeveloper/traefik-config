@@ -1,0 +1,10 @@
+.env
+data/
+acme.json
+backups/
+secrets/*
+!secrets/.gitkeep
+*.key
+*.pem
+*.crt
+*.log

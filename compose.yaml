@@ -1,0 +1,129 @@
+name: traefik
+
+services:
+  socket-proxy:
+    image: lscr.io/linuxserver/socket-proxy:3.4.9-r0-ls109
+    container_name: traefik-socket-proxy
+    restart: "no" # systemd owns the lifecycle
+    environment:
+      # Minimal permissions required for Traefik v3.8.2 + Docker Engine 29.x
+      # container discovery (verified against live socket-proxy access logs).
+      CONTAINERS: "1"
+      EVENTS: "1"
+      PING: "1"
+      VERSION: "1"
+      DISABLE_IPV6: "1"
+      LOG_LEVEL: "warning"
+
+      # Explicitly deny all Docker API mutations and unrelated endpoints.
+      POST: "0"
+      EXEC: "0"
+      SECRETS: "0"
+      AUTH: "0"
+      BUILD: "0"
+      COMMIT: "0"
+      CONFIGS: "0"
+      DISTRIBUTION: "0"
+      GRPC: "0"
+      IMAGES: "0"
+      INFO: "0"
+      NETWORKS: "0"
+      NODES: "0"
+      PLUGINS: "0"
+      SERVICES: "0"
+      SESSION: "0"
+      SWARM: "0"
+      SYSTEM: "0"
+      TASKS: "0"
+      VOLUMES: "0"
+
+      # Explicitly deny sensitive container filesystem, log, process, and lifecycle
+      # endpoints (requires linuxserver/socket-proxy >= 2026-11-29 release).
+      ALLOW_ARCHIVE: "0"
+      ALLOW_CHANGES: "0"
+      ALLOW_EXPORT: "0"
+      ALLOW_LOGS: "0"
+      ALLOW_TOP: "0"
+      ALLOW_START: "0"
+      ALLOW_STOP: "0"
+      ALLOW_RESTARTS: "0"
+      ALLOW_PAUSE: "0"
+      ALLOW_UNPAUSE: "0"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    read_only: true
+    tmpfs:
+      - /run:rw,noexec,nosuid,size=16m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:2375/_ping | grep -qx OK"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    networks:
+      - control
+    stop_grace_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  traefik:
+    image: traefik:v3.8.2
+    container_name: traefik
+    restart: "no" # systemd owns the lifecycle
+    user: "65532:65532"
+    depends_on:
+      socket-proxy:
+        condition: service_healthy
+    ports:
+      - "${TAILSCALE_IP:?TAILSCALE_IP must be set}:443:8443"
+    environment:
+      DUCKDNS_TOKEN_FILE: "/run/secrets/duckdns_token"
+      DUCKDNS_SEQUENCE_INTERVAL: "${DUCKDNS_SEQUENCE_INTERVAL:-60}"
+      TZ: "${TZ:-Etc/UTC}"
+    secrets:
+      - duckdns_token
+    volumes:
+      - ./traefik.yaml:/etc/traefik/traefik.yaml:ro
+      - ./data/acme.json:/data/acme.json:rw
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "traefik", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks:
+      - control
+      - proxy
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+secrets:
+  duckdns_token:
+    file: ./secrets/duckdns_token
+
+networks:
+  control:
+    name: traefik-control
+    driver: bridge
+    internal: true
+  proxy:
+    name: proxy
+    external: true

@@ -1,0 +1,24 @@
+[Unit]
+Description=Hardened Traefik reverse proxy and Docker Socket Proxy
+Requires=docker.service tailscaled.service
+PartOf=docker.service
+Wants=network-online.target
+After=docker.service tailscaled.service network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+WorkingDirectory=/opt/traefik
+ExecStartPre=/opt/traefik/wait-for-tailscale.sh /opt/traefik/.env
+ExecStartPre=/usr/bin/docker compose config --quiet
+ExecStart=/usr/bin/docker compose up --pull never --remove-orphans
+ExecStartPost=/bin/sh -c 'until /usr/bin/docker exec traefik traefik healthcheck >/dev/null 2>&1; do sleep 2; done'
+ExecStop=/usr/bin/docker compose stop --timeout 30
+ExecStopPost=-/usr/bin/docker compose stop --timeout 30
+Restart=always
+RestartSec=10s
+TimeoutStartSec=120s
+TimeoutStopSec=60s
+
+[Install]
+WantedBy=multi-user.target docker.service

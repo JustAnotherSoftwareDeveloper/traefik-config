@@ -1,0 +1,57 @@
+global:
+  checkNewVersion: false
+  sendAnonymousUsage: false
+
+api:
+  dashboard: false
+  insecure: false
+
+ping:
+  entryPoint: ping
+
+log:
+  level: INFO
+  format: common
+
+accessLog:
+  format: common
+  fields:
+    defaultMode: keep
+    headers:
+      defaultMode: drop
+
+entryPoints:
+  ping:
+    address: "127.0.0.1:8082"
+
+  websecure:
+    address: ":8443"
+    asDefault: true
+    http:
+      tls:
+        certResolver: letsencrypt
+        domains:
+          # Request only the wildcard certificate so ACME performs a single
+          # DNS-01 TXT challenge (avoiding DuckDNS's shared TXT record race).
+          - main: "*.__DUCKDNS_SUBDOMAIN__.duckdns.org"
+
+providers:
+  docker:
+    endpoint: "tcp://socket-proxy:2375"
+    exposedByDefault: false
+    network: proxy
+    watch: true
+
+certificatesResolvers:
+  letsencrypt:
+    acme:
+      email: "__ACME_EMAIL__"
+      storage: "/data/acme.json"
+      caServer: "__ACME_CA_SERVER__"
+      dnsChallenge:
+        provider: duckdns
+        propagation:
+          delayBeforeChecks: 30s
+        resolvers:
+          - "1.1.1.1:53"
+          - "8.8.8.8:53"

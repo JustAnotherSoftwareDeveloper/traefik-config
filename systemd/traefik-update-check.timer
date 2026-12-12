@@ -1,0 +1,10 @@
+[Unit]
+Description=Monthly check for Traefik and Socket Proxy updates
+
+[Timer]
+OnCalendar=*-*-01 03:30:00
+Persistent=true
+Unit=traefik-update-check.service
+
+[Install]
+WantedBy=timers.target

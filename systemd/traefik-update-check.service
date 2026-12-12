@@ -1,0 +1,11 @@
+[Unit]
+Description=Check for newer stable Traefik and Socket Proxy releases
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/opt/traefik/update.sh
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/traefik
+ExecStart=/opt/traefik/update.sh --check
+TimeoutStartSec=2min
