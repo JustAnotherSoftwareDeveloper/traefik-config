@@ -114,7 +114,6 @@ services:
       - "traefik.enable=true"
       - "traefik.http.routers.myapp.rule=Host(`myapp.${DUCKDNS_SUBDOMAIN}.duckdns.org`)"
       - "traefik.http.routers.myapp.entrypoints=websecure"
-      - "traefik.http.routers.myapp.tls=true"
       - "traefik.http.services.myapp.loadbalancer.server.port=8080"
 
 networks:
@@ -123,6 +122,7 @@ networks:
     external: true
 ```
 
+- Do **not** set `traefik.http.routers.<name>.tls=true` on individual routers unless you also specify `tls.certresolver`—in Traefik v3, setting `tls=true` on a router overrides the `websecure` entrypoint's default `certResolver` and wildcard domain configuration.
 - Do not publish host ports on application containers once routed through Traefik.
 - Keep application databases on separate private networks (not `proxy`, never `traefik-control`).
 - Because `websecure` defines the wildcard certificate domain (`*.<namespace>.duckdns.org`) centrally, individual applications reuse the wildcard certificate automatically.
