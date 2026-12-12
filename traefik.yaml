@@ -1,6 +1,9 @@
+# Static configuration template rendered into /opt/traefik/traefik.yaml by install.sh.
+# Do not run `docker compose up` directly from the repository checkout without rendering placeholders.
 global:
   checkNewVersion: false
   sendAnonymousUsage: false
+  aliasHeadersStrategy: delete
 
 api:
   dashboard: false
