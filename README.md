@@ -58,11 +58,18 @@ Copy `.env.example` to `.env` (or let `install.sh` seed `/opt/traefik/.env`). Ne
 
 Existing private-only `/opt/traefik/.env` files without `PUBLIC_*` variables continue working unchanged with `PUBLIC_INGRESS_ENABLED=false`.
 
+## Prerequisites
+
+- **Host:** systemd Linux host (e.g., Debian/Ubuntu/Linux Mint) with Docker Engine 28+ (Compose v2 plugin), native Tailscale connected (`sudo tailscale up`), Python 3, `curl`, `dig` (`dnsutils`), `ip`, `ss`, and `flock`.
+- **DuckDNS:** A free [DuckDNS](https://www.duckdns.org/) account with one subdomain for private Tailscale access (plus a second, distinct subdomain if enabling `PUBLIC_INGRESS_ENABLED=true`) and your account API token.
+- **Public ingress only (optional):** A DHCP-reserved LAN IPv4 on your router (`PUBLIC_BIND_IP`) and a manual TCP `443` port-forwarding rule to that IP (enable router port forwarding only after local validation passes).
+
 ## Installation
 
 ### 1. Prepare `.env` and DuckDNS token
 
 ```bash
+git clone https://github.com/JustAnotherSoftwareDeveloper/traefik-config.git
 cd traefik-config
 cp .env.example .env
 chmod 600 .env
@@ -199,6 +206,30 @@ It clears any `AAAA` record on the public domain, skips no-op updates, passes th
 - **No port 80 / HTTP-01:** Only TCP `443` is exposed; certificates use DNS-01 exclusively.
 - **Manual router cutover:** Validate all local positive and negative TLS/Host/network/firewall checks on `${PUBLIC_BIND_IP}:443` before enabling router TCP `443` port forwarding.
 - **DuckDNS token & CT logs:** The DuckDNS token lives only in `/opt/traefik/secrets/duckdns_token` (`0400`, `65532:65532`). Wildcard certificates appear in public Certificate Transparency logs; DNS is not an access-control boundary.
+
+## File layout
+
+```text
+compose.yaml                     # Private Traefik + hardened socket-proxy stack
+compose.public.yaml              # Optional public traefik-public Compose override
+traefik.yaml                     # Private Traefik static config template
+traefik-public.yaml              # Public Traefik static config template
+dynamic-public.yaml              # Public TLS options (sniStrict) & edge middlewares
+.env.example                     # Public environment template (placeholders only)
+.gitignore                       # Excludes .env*, secrets, backups, and acme*.json
+LICENSE                          # MIT
+install.sh                       # Idempotent root installer & validator
+update.sh                        # --check, --apply, --test-socket-proxy
+reconcile-dns.sh                 # Private Tailscale-only DuckDNS updater
+reconcile-public-dns.sh          # Fail-closed public residential IPv4 DuckDNS updater
+wait-for-interfaces.sh           # Boot-time Tailscale + LAN bind-IP readiness check
+systemd/
+  traefik.service                # Foreground Compose lifecycle with health checks
+  traefik-public-dns.service     # Public DuckDNS reconciliation oneshot
+  traefik-public-dns.timer       # 5-minute public DuckDNS timer
+  traefik-update-check.service   # Read-only upstream release check
+  traefik-update-check.timer     # Monthly update check schedule
+```
 
 ## References
 
