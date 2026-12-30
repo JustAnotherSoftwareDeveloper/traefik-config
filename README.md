@@ -217,7 +217,7 @@ traefik-public.yaml              # Public Traefik static config template
 dynamic-public.yaml              # Public TLS options (sniStrict) & edge middlewares
 .env.example                     # Public environment template (placeholders only)
 .gitignore                       # Excludes .env*, secrets, backups, and acme*.json
-LICENSE                          # MIT
+LICENSE                          # Personal Use Only License
 install.sh                       # Idempotent root installer & validator
 update.sh                        # --check, --apply, --test-socket-proxy
 reconcile-dns.sh                 # Private Tailscale-only DuckDNS updater

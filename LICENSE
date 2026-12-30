@@ -1,21 +1,88 @@
-MIT License
+Personal Use Only License
 
-Copyright (c) 2026 JustAnotherSoftwareDeveloper
+Copyright (c) 2026 Michael Sila <michael.sila.jobs@gmail.com>
+All Rights Reserved.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+Acceptance.
+In order to get any license under these terms, you must agree to them
+as both strict obligations and conditions to all your licenses.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+Copyright License.
+The licensor grants you a non-exclusive, revocable copyright license
+for the software, documentation, and accompanying materials in this
+repository (collectively, the "software") to use the software solely
+for a permitted purpose, other than distributing copies of the software
+or making changes or new works based on the software.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+Patent License.
+The licensor grants you a patent license for the software that covers
+patent claims the licensor can license, or becomes able to license,
+that you would infringe by using the software strictly for a permitted
+purpose.
+
+Permitted Purpose — Personal Use Only.
+Personal use by an individual acting solely in a private,
+non-commercial capacity for personal study, private experimentation,
+private evaluation, or personal hobby projects, without any anticipated
+commercial, business, or organizational application, is the only
+permitted purpose.
+
+No Commercial, Organizational, or Institutional Use.
+Any use outside the permitted personal use above requires the
+licensor's prior explicit written permission. Without such written
+permission, you may not use the software for any commercial, business,
+workplace, team, client, consulting, charitable, educational
+institution, public research organization, or government purpose, nor
+may you redistribute, sublicense, republish, or make available copies
+or derivative works of the software.
+
+No AI/ML Training, Automated Learning, or Data Mining.
+Without the licensor's prior explicit written permission, you may not
+use, copy, ingest, index, or process the software or any part of it:
+(a) to train, fine-tune, distill, benchmark, validate, evaluate, or
+improve any artificial intelligence, machine learning, neural network,
+or statistical model or system;
+(b) to build, augment, or populate any dataset, corpus, embedding
+store, or retrieval-augmented generation (RAG) index for any
+commercial, shared, or third-party service; or
+(c) for automated scraping, text mining, or data mining.
+
+The licensor expressly reserves all rights to prevent text and data
+mining (TDM), including under Article 4(3) of Directive (EU) 2019/790
+(the EU Digital Single Market Directive) and any equivalent statutory
+provisions worldwide.
+
+Statutory Rights.
+To the extent mandatory, non-waivable statutory rights (such as
+applicable fair use or fair dealing exceptions) apply under governing
+law, these terms do not limit those statutory rights. Nothing in these
+terms grants any permission or implied license for AI/ML training,
+automated scraping, or text and data mining.
+
+No Other Rights.
+All rights not expressly granted under these terms are reserved by the
+licensor. These terms do not allow you to sublicense or transfer any of
+your licenses to anyone else, or prevent the licensor from granting
+licenses to anyone else. These terms do not imply any other licenses.
+
+Patent Defense.
+If you make any written claim that the software infringes or
+contributes to infringement of any patent, your patent license for the
+software ends immediately.
+
+Violations.
+All your licenses under these terms end automatically if you breach any
+of them, including the conditions and obligations. If the licensor
+reinstates your licenses in writing, they resume, but if you breach
+them again, your licenses end permanently.
+
+No Liability.
+As far as the law allows, the software comes as is, without any
+warranty, and the licensor will not be liable to you for any damages
+arising out of these terms or the use or nature of the software, under
+any kind of legal claim.
+
+Permissions.
+To request explicit written permission for any commercial,
+organizational, redistributive, derivative, or AI/ML use, contact:
+Michael Sila <michael.sila.jobs@gmail.com>
