@@ -43,6 +43,7 @@ providers:
     endpoint: "tcp://socket-proxy:2375"
     exposedByDefault: false
     network: proxy
+    constraints: "!Label(`homelab.ingress`, `public`)"
     watch: true
 
 certificatesResolvers:

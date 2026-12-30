@@ -1,6 +1,9 @@
 .env
+.env.*
+!.env.example
 data/
 acme.json
+acme-public.json
 backups/
 secrets/*
 !secrets/.gitkeep

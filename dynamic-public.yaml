@@ -1,0 +1,45 @@
+# Dynamic configuration mounted read-only into traefik-public at
+# /etc/traefik/dynamic/dynamic-public.yaml.
+tls:
+  options:
+    default:
+      minVersion: VersionTLS12
+      cipherSuites:
+        - TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256
+        - TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
+        - TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384
+        - TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384
+        - TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256
+        - TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256
+      sniStrict: true
+
+http:
+  middlewares:
+    # Direct-edge per-client-IP concurrency cap using RemoteAddr (depth: 0)
+    # because inFlightReq runs before proxying appends RemoteAddr to X-Forwarded-For.
+    public-inflight:
+      inFlightReq:
+        amount: 50
+        sourceCriterion:
+          ipStrategy:
+            depth: 0
+
+    # Direct-edge per-client-IP request rate limit using RemoteAddr (depth: 0).
+    public-ratelimit:
+      rateLimit:
+        average: 100
+        burst: 200
+        period: 1s
+        sourceCriterion:
+          ipStrategy:
+            depth: 0
+
+    # Opt-in baseline security headers for public apps that do not manage their
+    # own headers (intentionally omits a global CSP and stsIncludeSubdomains).
+    public-headers:
+      headers:
+        contentTypeNosniff: true
+        referrerPolicy: strict-origin-when-cross-origin
+        customFrameOptionsValue: SAMEORIGIN
+        stsSeconds: 31536000
+        forceSTSHeader: true

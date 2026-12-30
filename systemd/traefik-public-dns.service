@@ -1,0 +1,11 @@
+[Unit]
+Description=Reconcile public DuckDNS IPv4 record for traefik-public
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/opt/traefik/reconcile-public-dns.sh
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/traefik
+ExecStart=/opt/traefik/reconcile-public-dns.sh
+TimeoutStartSec=2min

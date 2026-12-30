@@ -1,0 +1,12 @@
+[Unit]
+Description=Reconcile public DuckDNS IPv4 record every 5 minutes
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=5min
+RandomizedDelaySec=15s
+Persistent=false
+Unit=traefik-public-dns.service
+
+[Install]
+WantedBy=timers.target

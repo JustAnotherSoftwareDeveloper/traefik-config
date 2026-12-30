@@ -1,0 +1,54 @@
+# Optional Docker Compose override enabling the isolated public-facing
+# traefik-public reverse proxy alongside the private Tailscale traefik instance.
+# Enabled automatically via COMPOSE_FILE=compose.yaml:compose.public.yaml when
+# PUBLIC_INGRESS_ENABLED=true in /opt/traefik/.env.
+
+services:
+  traefik-public:
+    image: traefik:v3.8.2
+    container_name: traefik-public
+    restart: "no" # systemd owns the lifecycle
+    user: "65532:65532"
+    depends_on:
+      socket-proxy:
+        condition: service_healthy
+    ports:
+      - "${PUBLIC_BIND_IP:?PUBLIC_BIND_IP must be set}:443:9443"
+    environment:
+      DUCKDNS_TOKEN_FILE: "/run/secrets/duckdns_token"
+      DUCKDNS_SEQUENCE_INTERVAL: "${DUCKDNS_SEQUENCE_INTERVAL:-60}"
+      TZ: "${TZ:-Etc/UTC}"
+    secrets:
+      - duckdns_token
+    volumes:
+      - ./traefik-public.yaml:/etc/traefik/traefik.yaml:ro
+      - ./dynamic-public.yaml:/etc/traefik/dynamic/dynamic-public.yaml:ro
+      - ./data/acme-public.json:/data/acme-public.json:rw
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "traefik", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks:
+      control: {}
+      proxy-public:
+        ipv4_address: "${PUBLIC_TRAEFIK_IP:-172.30.0.2}"
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  proxy-public:
+    name: proxy-public
+    external: true

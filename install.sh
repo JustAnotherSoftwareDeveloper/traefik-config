@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Idempotent installer for hardened Traefik + LinuxServer.io Socket Proxy.
+# Idempotent installer for hardened Traefik (private Tailscale + opt-in public ingress)
+# and LinuxServer.io Socket Proxy.
 # Run as root from a trusted checkout: sudo bash install.sh [--skip-dns]
 set -Eeuo pipefail
 set +x
@@ -30,6 +31,8 @@ unit_names=(
     traefik.service
     traefik-update-check.service
     traefik-update-check.timer
+    traefik-public-dns.service
+    traefik-public-dns.timer
 )
 
 for cmd in docker tailscale systemctl timedatectl python3 curl dig ip ss flock; do
@@ -37,6 +40,23 @@ for cmd in docker tailscale systemctl timedatectl python3 curl dig ip ss flock; 
 done
 [[ -x /usr/bin/docker ]] || die "Docker must be at /usr/bin/docker"
 docker compose version >/dev/null || die "Docker Compose v2 is required"
+
+# Verify compose.yaml and compose.public.yaml pin the exact same Traefik image tag.
+python3 - "$src/compose.yaml" "$src/compose.public.yaml" <<'PY'
+import pathlib, re, sys
+
+def traefik_images(path: str) -> list[str]:
+    text = pathlib.Path(path).read_text(encoding="utf-8")
+    return re.findall(r"^\s*image:\s*(traefik:\S+)\s*$", text, flags=re.MULTILINE)
+
+base_imgs = traefik_images(sys.argv[1])
+pub_imgs = traefik_images(sys.argv[2])
+if len(base_imgs) != 1 or len(pub_imgs) != 1 or base_imgs[0] != pub_imgs[0]:
+    sys.exit(
+        f"Traefik image tag mismatch between compose.yaml ({base_imgs}) "
+        f"and compose.public.yaml ({pub_imgs}); pin both to the exact same tag."
+    )
+PY
 
 exec 9>/run/lock/traefik-config.lock
 flock -n 9 || die "Another traefik-config install/update process is running"
@@ -96,22 +116,42 @@ if [[ ! -e $dest/secrets/duckdns_token && -f $src/secrets/duckdns_token ]]; then
     install -m 0400 -o "$traefik_uid" -g "$traefik_gid" "$src/secrets/duckdns_token" "$dest/secrets/duckdns_token"
 fi
 
-# Keep TAILSCALE_IP synchronized with live `tailscale ip -4`.
-python3 - "$dest/.env" "$tailscale_ip" <<'PY'
-import pathlib, re, sys
+# Read PUBLIC_INGRESS_ENABLED (defaults to false for legacy private-only .env files).
+public_enabled=$(awk -F= '$1 == "PUBLIC_INGRESS_ENABLED" { sub(/^[^=]*=/, ""); gsub(/\r$/, ""); print tolower($0); exit }' "$dest/.env")
+if [[ -z "$public_enabled" ]]; then
+    public_enabled="false"
+elif [[ "$public_enabled" != "true" && "$public_enabled" != "false" ]]; then
+    die "PUBLIC_INGRESS_ENABLED in $dest/.env must be 'true' or 'false' (got '${public_enabled}')"
+fi
+
+desired_compose_file="compose.yaml"
+if [[ "$public_enabled" == "true" ]]; then
+    desired_compose_file="compose.yaml:compose.public.yaml"
+fi
+
+# Keep TAILSCALE_IP and COMPOSE_FILE synchronized in /opt/traefik/.env.
+python3 - "$dest/.env" "$tailscale_ip" "$desired_compose_file" <<'PY'
+import pathlib, sys
 p = pathlib.Path(sys.argv[1])
-ts_ip = sys.argv[2]
-lines = p.read_text(encoding="utf-8").splitlines()
-updated = False
+updates = {
+    "TAILSCALE_IP": sys.argv[2],
+    "COMPOSE_FILE": sys.argv[3],
+}
+seen = set()
 out = []
-for line in lines:
-    if line.startswith("TAILSCALE_IP="):
-        out.append(f"TAILSCALE_IP={ts_ip}")
-        updated = True
-    else:
+for line in p.read_text(encoding="utf-8").splitlines():
+    matched = False
+    for key, val in updates.items():
+        if line.startswith(f"{key}="):
+            out.append(f"{key}={val}")
+            seen.add(key)
+            matched = True
+            break
+    if not matched:
         out.append(line)
-if not updated:
-    out.append(f"TAILSCALE_IP={ts_ip}")
+for key, val in updates.items():
+    if key not in seen:
+        out.append(f"{key}={val}")
 p.write_text("\n".join(out) + "\n", encoding="utf-8")
 PY
 chmod 0600 "$dest/.env"
@@ -124,8 +164,10 @@ chown root:root "$dest/.env"
 chown "$traefik_uid:$traefik_gid" "$dest/secrets/duckdns_token"
 chmod 0400 "$dest/secrets/duckdns_token"
 
-python3 - "$dest/.env" "$dest/secrets/duckdns_token" <<'PY'
-import pathlib, re, sys
+addr_dump=$(ip -4 -o addr show)
+python3 - "$dest/.env" "$dest/secrets/duckdns_token" "$tailscale_ip" "$addr_dump" <<'PY'
+import ipaddress, pathlib, re, sys
+
 env = {}
 for raw in pathlib.Path(sys.argv[1]).read_text(encoding="utf-8").splitlines():
     line = raw.strip()
@@ -134,8 +176,13 @@ for raw in pathlib.Path(sys.argv[1]).read_text(encoding="utf-8").splitlines():
     k, v = line.split("=", 1)
     env[k.strip()] = v.strip()
 
+ts_ip = sys.argv[3]
+addr_dump = sys.argv[4]
+
+placeholders = {"your-subdomain", "your-private-subdomain", "your-public-subdomain", "example", "changeme"}
+
 sub = env.get("DUCKDNS_SUBDOMAIN", "")
-if not re.fullmatch(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?", sub) or sub == "your-subdomain":
+if not re.fullmatch(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?", sub) or sub.lower() in placeholders:
     sys.exit("Set a valid DUCKDNS_SUBDOMAIN in /opt/traefik/.env")
 
 email = env.get("ACME_EMAIL", "")
@@ -149,7 +196,83 @@ if not ca.startswith("https://"):
 token = pathlib.Path(sys.argv[2]).read_text(encoding="utf-8").strip()
 if not token or "replace" in token.lower() or "your-" in token.lower():
     sys.exit("DuckDNS token in /opt/traefik/secrets/duckdns_token is empty or a placeholder")
+
+pub_enabled = env.get("PUBLIC_INGRESS_ENABLED", "false").lower()
+if pub_enabled not in ("true", "false"):
+    sys.exit("PUBLIC_INGRESS_ENABLED must be 'true' or 'false'")
+
+if pub_enabled == "true":
+    pub_sub = env.get("PUBLIC_DUCKDNS_SUBDOMAIN", "")
+    if not re.fullmatch(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?", pub_sub) or pub_sub.lower() in placeholders:
+        sys.exit("Set a valid PUBLIC_DUCKDNS_SUBDOMAIN in /opt/traefik/.env when PUBLIC_INGRESS_ENABLED=true")
+    if pub_sub == sub:
+        sys.exit("PUBLIC_DUCKDNS_SUBDOMAIN must differ from DUCKDNS_SUBDOMAIN")
+
+    pub_ca = env.get("PUBLIC_ACME_CA_SERVER", "")
+    if not pub_ca.startswith("https://"):
+        sys.exit("Set a valid HTTPS PUBLIC_ACME_CA_SERVER in /opt/traefik/.env when PUBLIC_INGRESS_ENABLED=true")
+
+    pub_bind_raw = env.get("PUBLIC_BIND_IP", "")
+    try:
+        pub_bind = ipaddress.IPv4Address(pub_bind_raw)
+    except ValueError:
+        sys.exit(f"Set a valid IPv4 PUBLIC_BIND_IP in /opt/traefik/.env (got '{pub_bind_raw}')")
+
+    rfc1918 = (
+        ipaddress.IPv4Network("10.0.0.0/8"),
+        ipaddress.IPv4Network("172.16.0.0/12"),
+        ipaddress.IPv4Network("192.168.0.0/16"),
+    )
+    if (
+        pub_bind.is_unspecified
+        or pub_bind.is_loopback
+        or pub_bind in ipaddress.IPv4Network("100.64.0.0/10")
+        or str(pub_bind) == ts_ip
+        or not any(pub_bind in net for net in rfc1918)
+    ):
+        sys.exit(f"PUBLIC_BIND_IP must be a reserved RFC1918 LAN IPv4 (never 0.0.0.0, loopback, or Tailscale): {pub_bind}")
+
+    matched_ifaces = []
+    for line in addr_dump.splitlines():
+        parts = line.split()
+        if len(parts) < 4:
+            continue
+        iface = parts[1]
+        addr = parts[3].split("/", 1)[0]
+        if addr == str(pub_bind):
+            if iface == "lo" or iface.startswith("tailscale"):
+                sys.exit(f"PUBLIC_BIND_IP {pub_bind} is bound to disallowed interface '{iface}'")
+            matched_ifaces.append(iface)
+    if not matched_ifaces:
+        sys.exit(f"PUBLIC_BIND_IP {pub_bind} is not assigned to any non-loopback, non-Tailscale host interface")
+
+    subnet_raw = env.get("PUBLIC_NETWORK_SUBNET", "") or "172.30.0.0/24"
+    try:
+        subnet = ipaddress.IPv4Network(subnet_raw, strict=True)
+    except ValueError:
+        sys.exit(f"Invalid PUBLIC_NETWORK_SUBNET CIDR: '{subnet_raw}'")
+    if not any(subnet.subnet_of(net) for net in rfc1918) or subnet.prefixlen > 30:
+        sys.exit(f"PUBLIC_NETWORK_SUBNET must be an RFC1918 subnet with prefix <= /30: {subnet}")
+
+    pub_traefik_raw = env.get("PUBLIC_TRAEFIK_IP", "") or "172.30.0.2"
+    try:
+        pub_traefik_ip = ipaddress.IPv4Address(pub_traefik_raw)
+    except ValueError:
+        sys.exit(f"Invalid PUBLIC_TRAEFIK_IP: '{pub_traefik_raw}'")
+    if (
+        pub_traefik_ip not in subnet
+        or pub_traefik_ip == subnet.network_address
+        or pub_traefik_ip == subnet.broadcast_address
+        or pub_traefik_ip == subnet.network_address + 1
+    ):
+        sys.exit(f"PUBLIC_TRAEFIK_IP ({pub_traefik_ip}) must be a usable non-gateway host IP inside PUBLIC_NETWORK_SUBNET ({subnet})")
 PY
+
+public_bind_ip=$(awk -F= '$1 == "PUBLIC_BIND_IP" { sub(/^[^=]*=/, ""); gsub(/\r$/, ""); print; exit }' "$dest/.env")
+public_network_subnet=$(awk -F= '$1 == "PUBLIC_NETWORK_SUBNET" { sub(/^[^=]*=/, ""); gsub(/\r$/, ""); print; exit }' "$dest/.env")
+public_traefik_ip=$(awk -F= '$1 == "PUBLIC_TRAEFIK_IP" { sub(/^[^=]*=/, ""); gsub(/\r$/, ""); print; exit }' "$dest/.env")
+public_network_subnet="${public_network_subnet:-172.30.0.0/24}"
+public_traefik_ip="${public_traefik_ip:-172.30.0.2}"
 
 # Preserve existing acme.json; initialize with strict 0600 ownership if absent.
 if [[ ! -e $dest/data/acme.json ]]; then
@@ -159,21 +282,66 @@ else
     chmod 0600 "$dest/data/acme.json"
 fi
 
-# Check whether another process (such as Tailscale Serve) already holds ${TAILSCALE_IP}:443.
+if [[ "$public_enabled" == "true" ]]; then
+    if [[ ! -e $dest/data/acme-public.json ]]; then
+        install -m 0600 -o "$traefik_uid" -g "$traefik_gid" /dev/null "$dest/data/acme-public.json"
+    else
+        chown "$traefik_uid:$traefik_gid" "$dest/data/acme-public.json"
+        chmod 0600 "$dest/data/acme-public.json"
+    fi
+fi
+
+# Check whether another process already holds ${TAILSCALE_IP}:443 (or ${PUBLIC_BIND_IP}:443).
 port_owner=$(ss -H -tlnp "src ${tailscale_ip} sport = :443" 2>/dev/null || true)
 if [[ -n "$port_owner" ]] && ! grep -q 'docker-proxy' <<<"$port_owner"; then
     die "Port ${tailscale_ip}:443 is already bound by another process: ${port_owner}. If Tailscale Serve is using port 443, review 'sudo tailscale serve status' and disable it before starting Traefik."
 fi
 
-# Ensure shared external application network exists.
+if [[ "$public_enabled" == "true" ]]; then
+    pub_port_owner=$(ss -H -tlnp "src ${public_bind_ip} sport = :443" 2>/dev/null || true)
+    if [[ -n "$pub_port_owner" ]] && ! grep -q 'docker-proxy' <<<"$pub_port_owner"; then
+        die "Port ${public_bind_ip}:443 is already bound by another process: ${pub_port_owner}."
+    fi
+fi
+
+# Ensure shared external private application network exists.
 if ! docker network inspect proxy >/dev/null 2>&1; then
     docker network create proxy >/dev/null
     echo "Created shared Docker network: proxy"
 fi
 
-# Render static traefik.yaml cleanly without exposing secrets.
-python3 - "$src/traefik.yaml" "$dest/traefik.yaml" "$dest/.env" <<'PY'
-import pathlib, sys
+# Ensure deterministic external public application network exists when public ingress is enabled.
+if [[ "$public_enabled" == "true" ]]; then
+    if ! docker network inspect proxy-public >/dev/null 2>&1; then
+        docker network create --subnet "$public_network_subnet" proxy-public >/dev/null
+        echo "Created public Docker network: proxy-public (${public_network_subnet})"
+    else
+        existing_subnets=$(docker network inspect proxy-public --format '{{range .IPAM.Config}}{{.Subnet}}{{println}}{{end}}')
+        python3 - "$public_traefik_ip" "$existing_subnets" <<'PY'
+import ipaddress, sys
+target = ipaddress.IPv4Address(sys.argv[1])
+subnets = [s.strip() for s in sys.argv[2].splitlines() if s.strip()]
+for s in subnets:
+    try:
+        net = ipaddress.IPv4Network(s, strict=False)
+    except ValueError:
+        continue
+    if target in net and target != net.network_address and target != net.broadcast_address:
+        sys.exit(0)
+sys.exit(
+    f"Existing Docker network 'proxy-public' subnets ({subnets}) do not contain "
+    f"PUBLIC_TRAEFIK_IP ({target}). Recreate proxy-public with --subnet or align PUBLIC_TRAEFIK_IP."
+)
+PY
+    fi
+fi
+
+# Render static traefik.yaml (and traefik-public.yaml when enabled) cleanly without exposing secrets.
+render_template() {
+    local template_path="$1"
+    local output_path="$2"
+    python3 - "$template_path" "$output_path" "$dest/.env" <<'PY'
+import pathlib, re, sys
 src_text = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
 env = {}
 for raw in pathlib.Path(sys.argv[3]).read_text(encoding="utf-8").splitlines():
@@ -183,30 +351,52 @@ for raw in pathlib.Path(sys.argv[3]).read_text(encoding="utf-8").splitlines():
     k, v = line.split("=", 1)
     env[k.strip()] = v.strip()
 
-rendered = (
-    src_text
-    .replace("__DUCKDNS_SUBDOMAIN__", env["DUCKDNS_SUBDOMAIN"])
-    .replace("__ACME_EMAIL__", env["ACME_EMAIL"])
-    .replace("__ACME_CA_SERVER__", env["ACME_CA_SERVER"])
-)
-out = pathlib.Path(sys.argv[2])
-out.write_text(rendered, encoding="utf-8")
-PY
-chown root:"$traefik_gid" "$dest/traefik.yaml"
-chmod 0640 "$dest/traefik.yaml"
+replacements = {
+    "__DUCKDNS_SUBDOMAIN__": env.get("DUCKDNS_SUBDOMAIN", ""),
+    "__ACME_EMAIL__": env.get("ACME_EMAIL", ""),
+    "__ACME_CA_SERVER__": env.get("ACME_CA_SERVER", ""),
+    "__PUBLIC_DUCKDNS_SUBDOMAIN__": env.get("PUBLIC_DUCKDNS_SUBDOMAIN", ""),
+    "__PUBLIC_ACME_CA_SERVER__": env.get("PUBLIC_ACME_CA_SERVER", ""),
+}
+rendered = src_text
+for token, value in replacements.items():
+    if token in rendered:
+        rendered = rendered.replace(token, value)
 
-# Stage Compose, helper scripts, and systemd units.
+leftover = re.findall(r"__[A-Z0-9_]+__", rendered)
+if leftover:
+    sys.exit(f"Unrendered template placeholder(s) in {sys.argv[2]}: {sorted(set(leftover))}")
+
+pathlib.Path(sys.argv[2]).write_text(rendered, encoding="utf-8")
+PY
+    chown root:"$traefik_gid" "$output_path"
+    chmod 0640 "$output_path"
+}
+
+render_template "$src/traefik.yaml" "$dest/traefik.yaml"
+if [[ "$public_enabled" == "true" ]]; then
+    render_template "$src/traefik-public.yaml" "$dest/traefik-public.yaml"
+fi
+
+# Stage Compose files, dynamic public config, helper scripts, and systemd units.
 install -m 0644 -o root -g root "$src/compose.yaml" "$dest/compose.yaml"
-install -m 0750 -o root -g root "$src/wait-for-tailscale.sh" "$dest/wait-for-tailscale.sh"
+install -m 0644 -o root -g root "$src/compose.public.yaml" "$dest/compose.public.yaml"
+install -m 0640 -o root -g "$traefik_gid" "$src/dynamic-public.yaml" "$dest/dynamic-public.yaml"
+install -m 0750 -o root -g root "$src/wait-for-interfaces.sh" "$dest/wait-for-interfaces.sh"
 install -m 0750 -o root -g root "$src/reconcile-dns.sh" "$dest/reconcile-dns.sh"
+install -m 0750 -o root -g root "$src/reconcile-public-dns.sh" "$dest/reconcile-public-dns.sh"
 install -m 0750 -o root -g root "$src/update.sh" "$dest/update.sh"
+rm -f "$dest/wait-for-tailscale.sh"
 for unit in "${unit_names[@]}"; do
     install -m 0644 -o root -g root "$src/systemd/$unit" "$units/$unit"
 done
 
-# Reconcile DuckDNS A record to Tailscale IPv4 unless explicitly skipped.
+# Reconcile DuckDNS A record(s) unless explicitly skipped.
 if [[ "$skip_dns" -eq 0 ]]; then
     "$dest/reconcile-dns.sh"
+    if [[ "$public_enabled" == "true" ]]; then
+        "$dest/reconcile-public-dns.sh"
+    fi
 fi
 
 cd "$dest"
@@ -223,31 +413,60 @@ systemctl daemon-reload
 systemctl enable traefik.service
 systemctl restart traefik.service
 systemctl enable --now traefik-update-check.timer
+if [[ "$public_enabled" == "true" ]]; then
+    systemctl enable --now traefik-public-dns.timer
+else
+    systemctl disable --now traefik-public-dns.timer 2>/dev/null || true
+fi
 
-# Wait for both containers to report healthy.
+# Wait for all active containers to report healthy.
 deadline=$((SECONDS + 60))
+sp_health="missing"
+tr_health="missing"
+pub_health="disabled"
 while (( SECONDS < deadline )); do
     sp_health=$(docker inspect --format '{{.State.Health.Status}}' traefik-socket-proxy 2>/dev/null || echo "missing")
     tr_health=$(docker inspect --format '{{.State.Health.Status}}' traefik 2>/dev/null || echo "missing")
-    if [[ "$sp_health" == "healthy" && "$tr_health" == "healthy" ]]; then
+    if [[ "$public_enabled" == "true" ]]; then
+        pub_health=$(docker inspect --format '{{.State.Health.Status}}' traefik-public 2>/dev/null || echo "missing")
+    else
+        pub_health="healthy"
+    fi
+    if [[ "$sp_health" == "healthy" && "$tr_health" == "healthy" && "$pub_health" == "healthy" ]]; then
         break
     fi
     sleep 2
 done
-[[ "$sp_health" == "healthy" && "$tr_health" == "healthy" ]] ||
-    die "Containers failed health check (socket-proxy=$sp_health, traefik=$tr_health). Inspect: sudo journalctl -u traefik.service"
+[[ "$sp_health" == "healthy" && "$tr_health" == "healthy" && "$pub_health" == "healthy" ]] ||
+    die "Containers failed health check (socket-proxy=$sp_health, traefik=$tr_health, traefik-public=$pub_health). Inspect: sudo journalctl -u traefik.service"
 
-# Confirm Traefik is listening on ${TAILSCALE_IP}:443 only.
+# Confirm listeners are bound on intended host IPs.
 ss -H -tln "src ${tailscale_ip} sport = :443" | grep -q ":443" ||
-    die "Traefik is not listening on ${tailscale_ip}:443"
+    die "Private Traefik is not listening on ${tailscale_ip}:443"
 
-subdomain=$(awk -F= '/^DUCKDNS_SUBDOMAIN=/{sub(/^[^=]*=/,""); print; exit}' "$dest/.env")
-ca_server=$(awk -F= '/^ACME_CA_SERVER=/{sub(/^[^=]*=/,""); print; exit}' "$dest/.env")
+if [[ "$public_enabled" == "true" ]]; then
+    ss -H -tln "src ${public_bind_ip} sport = :443" | grep -q ":443" ||
+        die "Public Traefik is not listening on ${public_bind_ip}:443"
+fi
+
+subdomain=$(awk -F= '$1 == "DUCKDNS_SUBDOMAIN" { sub(/^[^=]*=/, ""); gsub(/\r$/, ""); print; exit }' "$dest/.env")
+ca_server=$(awk -F= '$1 == "ACME_CA_SERVER" { sub(/^[^=]*=/, ""); gsub(/\r$/, ""); print; exit }' "$dest/.env")
 
 printf '\nTraefik infrastructure is healthy!\n'
-printf 'HTTPS listener: https://%s:443 (tailnet only)\n' "$tailscale_ip"
-printf 'Wildcard domain: *.%s.duckdns.org\n' "$subdomain"
-printf 'ACME server: %s\n' "$ca_server"
-printf 'Service status: systemctl status traefik.service\n'
-printf 'Update check timer: systemctl list-timers traefik-update-check.timer\n'
-printf 'Verify socket-proxy filtering: sudo bash %s/update.sh --test-socket-proxy\n' "$dest"
+printf 'Private HTTPS listener: https://%s:443 (tailnet only)\n' "$tailscale_ip"
+printf 'Private wildcard domain: *.%s.duckdns.org\n' "$subdomain"
+printf 'Private ACME server: %s\n' "$ca_server"
+if [[ "$public_enabled" == "true" ]]; then
+    pub_subdomain=$(awk -F= '$1 == "PUBLIC_DUCKDNS_SUBDOMAIN" { sub(/^[^=]*=/, ""); gsub(/\r$/, ""); print; exit }' "$dest/.env")
+    pub_ca_server=$(awk -F= '$1 == "PUBLIC_ACME_CA_SERVER" { sub(/^[^=]*=/, ""); gsub(/\r$/, ""); print; exit }' "$dest/.env")
+    printf 'Public HTTPS listener:  https://%s:443 (LAN bind for router TCP 443 forwarding)\n' "$public_bind_ip"
+    printf 'Public wildcard domain: *.%s.duckdns.org\n' "$pub_subdomain"
+    printf 'Public ACME server:     %s\n' "$pub_ca_server"
+    printf 'Public proxy IP:        %s on proxy-public (%s)\n' "$public_traefik_ip" "$public_network_subnet"
+    printf 'Public DDNS timer:      systemctl list-timers traefik-public-dns.timer\n'
+else
+    printf 'Public HTTPS ingress:   disabled (PUBLIC_INGRESS_ENABLED=false)\n'
+fi
+printf 'Service status:         systemctl status traefik.service\n'
+printf 'Update check timer:     systemctl list-timers traefik-update-check.timer\n'
+printf 'Verify socket-proxy:    sudo bash %s/update.sh --test-socket-proxy\n' "$dest"

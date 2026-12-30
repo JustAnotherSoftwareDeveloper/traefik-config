@@ -9,10 +9,10 @@ StartLimitIntervalSec=0
 [Service]
 Type=exec
 WorkingDirectory=/opt/traefik
-ExecStartPre=/opt/traefik/wait-for-tailscale.sh /opt/traefik/.env
+ExecStartPre=/opt/traefik/wait-for-interfaces.sh /opt/traefik/.env
 ExecStartPre=/usr/bin/docker compose config --quiet
 ExecStart=/usr/bin/docker compose up --pull never --remove-orphans
-ExecStartPost=/bin/sh -c 'until /usr/bin/docker exec traefik traefik healthcheck >/dev/null 2>&1; do sleep 2; done'
+ExecStartPost=/bin/sh -c 'mainpid="$1"; pub=$(grep -m1 ^PUBLIC_INGRESS_ENABLED= /opt/traefik/.env 2>/dev/null | cut -d= -f2- | tr -d "[:space:]" | tr A-Z a-z); while true; do kill -0 "$mainpid" 2>/dev/null || exit 1; if /usr/bin/docker exec traefik traefik healthcheck >/dev/null 2>&1 && { [ "$pub" != "true" ] || /usr/bin/docker exec traefik-public traefik healthcheck >/dev/null 2>&1; }; then exit 0; fi; sleep 2; done' _ $MAINPID
 ExecStop=/usr/bin/docker compose stop --timeout 30
 ExecStopPost=-/usr/bin/docker compose stop --timeout 30
 Restart=always

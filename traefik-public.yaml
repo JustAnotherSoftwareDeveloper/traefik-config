@@ -1,0 +1,76 @@
+# Static configuration template for the optional internet-facing Traefik instance.
+# Rendered into /opt/traefik/traefik-public.yaml by install.sh when PUBLIC_INGRESS_ENABLED=true.
+# Do not run `docker compose up` directly from the repository checkout without rendering placeholders.
+global:
+  checkNewVersion: false
+  sendAnonymousUsage: false
+  aliasHeadersStrategy: delete
+
+core:
+  strictTLSOptions: true
+
+api:
+  dashboard: false
+  insecure: false
+
+ping:
+  entryPoint: ping
+
+log:
+  level: INFO
+  format: common
+
+accessLog:
+  format: json
+  fields:
+    defaultMode: keep
+    headers:
+      defaultMode: drop
+
+entryPoints:
+  ping:
+    address: "127.0.0.1:8082"
+
+  publicsecure:
+    address: ":9443"
+    asDefault: false
+    transport:
+      respondingTimeouts:
+        readTimeout: 60s
+        idleTimeout: 120s
+        writeTimeout: 0s
+    http:
+      middlewares:
+        - public-inflight@file
+        - public-ratelimit@file
+      tls:
+        certResolver: letsencrypt-public
+        domains:
+          # Request only the wildcard certificate so ACME performs a single
+          # DNS-01 TXT challenge (avoiding DuckDNS's shared TXT record race).
+          - main: "*.__PUBLIC_DUCKDNS_SUBDOMAIN__.duckdns.org"
+
+providers:
+  docker:
+    endpoint: "tcp://socket-proxy:2375"
+    exposedByDefault: false
+    network: proxy-public
+    constraints: "Label(`homelab.ingress`, `public`)"
+    watch: true
+  file:
+    filename: "/etc/traefik/dynamic/dynamic-public.yaml"
+    watch: false
+
+certificatesResolvers:
+  letsencrypt-public:
+    acme:
+      email: "__ACME_EMAIL__"
+      storage: "/data/acme-public.json"
+      caServer: "__PUBLIC_ACME_CA_SERVER__"
+      dnsChallenge:
+        provider: duckdns
+        propagation:
+          delayBeforeChecks: 30s
+        resolvers:
+          - "1.1.1.1:53"
+          - "8.8.8.8:53"
